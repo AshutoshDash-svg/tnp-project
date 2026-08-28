@@ -1,760 +1,414 @@
-/**
- * ShopEasy Root React 18 Application Component (app.jsx)
- * Manages global SPA state, endless product streaming, zero-fail search, payment processing & order history.
- */
-
+// EduLearn Main Application Controller (With Virtual Wallet & Theme Engine)
 function App() {
-    // ----------------------------------------------------
-    // GLOBAL STATE
-    // ----------------------------------------------------
-    const [activeTab, setActiveTab] = React.useState('shop'); // 'shop' | 'cart' | 'orders'
-    const [isDark, setIsDark] = React.useState(() => localStorage.getItem('theme') === 'dark');
-    
-    // Product Search & Filter State
-    const [products, setProducts] = React.useState([]);
-    const [page, setPage] = React.useState(1);
-    const [searchQuery, setSearchQuery] = React.useState('');
-    const [selectedCategory, setSelectedCategory] = React.useState('all');
-    const [sortKey, setSortKey] = React.useState('default');
-    const [priceRange, setPriceRange] = React.useState('all');
-    const [minRating, setMinRating] = React.useState(0);
+  const [currentUser, setCurrentUser] = React.useState(window.EduStore.getCurrentUser());
+  const [courses, setCourses] = React.useState(window.EduStore.getCourses());
+  const [theme, setTheme] = React.useState(window.EduStore.getTheme());
+  const [activeView, setActiveView] = React.useState('home'); // home | trainer-dashboard | my-learning | classroom
+  const [selectedCourse, setSelectedCourse] = React.useState(null);
+  const [selectedCategory, setSelectedCategory] = React.useState('All');
+  const [searchQuery, setSearchQuery] = React.useState('');
 
-    const [loading, setLoading] = React.useState(true);
-    const [isLoadingMore, setIsLoadingMore] = React.useState(false);
-    const [selectedProductModal, setSelectedProductModal] = React.useState(null);
+  // Modals
+  const [isAuthOpen, setIsAuthOpen] = React.useState(false);
+  const [isUploadOpen, setIsUploadOpen] = React.useState(false);
+  const [isWalletOpen, setIsWalletOpen] = React.useState(false);
+  const [isCheckoutOpen, setIsCheckoutOpen] = React.useState(false);
+  const [isCertOpen, setIsCertOpen] = React.useState(false);
+  const [checkoutCourse, setCheckoutCourse] = React.useState(null);
 
-    // Cart State
-    const [cart, setCart] = React.useState(() => {
-        try {
-            return JSON.parse(localStorage.getItem('cart')) || [];
-        } catch (e) {
-            return [];
-        }
+  // Toast notifications
+  const [toastMessage, setToastMessage] = React.useState(null);
+
+  const showToast = (msg) => {
+    setToastMessage(msg);
+    setTimeout(() => setToastMessage(null), 3500);
+  };
+
+  // Sync theme attribute on load & change
+  React.useEffect(() => {
+    document.documentElement.setAttribute('data-theme', theme);
+  }, [theme]);
+
+  // Re-sync with store updates
+  React.useEffect(() => {
+    const handleStoreUpdate = () => {
+      setCourses(window.EduStore.getCourses());
+    };
+    const handleUserChange = () => {
+      setCurrentUser(window.EduStore.getCurrentUser());
+    };
+    const handleThemeChange = () => {
+      setTheme(window.EduStore.getTheme());
+    };
+
+    window.addEventListener('edulearn_store_updated', handleStoreUpdate);
+    window.addEventListener('edulearn_user_changed', handleUserChange);
+    window.addEventListener('edulearn_theme_changed', handleThemeChange);
+
+    return () => {
+      window.removeEventListener('edulearn_store_updated', handleStoreUpdate);
+      window.removeEventListener('edulearn_user_changed', handleUserChange);
+      window.removeEventListener('edulearn_theme_changed', handleThemeChange);
+    };
+  }, []);
+
+  const handleToggleTheme = () => {
+    const nextTheme = theme === 'dark' ? 'light' : 'dark';
+    window.EduStore.setTheme(nextTheme);
+    setTheme(nextTheme);
+    showToast(`Switched to ${nextTheme.toUpperCase()} Mode`);
+  };
+
+  const handleSelectUser = (userId) => {
+    window.EduStore.setCurrentUser(userId);
+    const updatedUser = window.EduStore.getCurrentUser();
+    setCurrentUser(updatedUser);
+    showToast(`Switched profile to ${updatedUser.name} (${updatedUser.role})`);
+    if (updatedUser.role === 'trainer') {
+      setActiveView('trainer-dashboard');
+    } else {
+      setActiveView('home');
+    }
+  };
+
+  // Filter courses
+  const filteredCourses = React.useMemo(() => {
+    return courses.filter((c) => {
+      const matchCat = selectedCategory === 'All' || c.category === selectedCategory;
+      const matchQuery = !searchQuery ||
+        c.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
+        c.category.toLowerCase().includes(searchQuery.toLowerCase()) ||
+        c.trainerName.toLowerCase().includes(searchQuery.toLowerCase());
+      return matchCat && matchQuery;
     });
+  }, [courses, selectedCategory, searchQuery]);
 
-    // Orders History State
-    const [ordersHistory, setOrdersHistory] = React.useState(() => {
-        return typeof OrdersAPI !== 'undefined' ? OrdersAPI.getOrders() : [];
-    });
+  const studentEnrollments = window.EduStore.getEnrollments(currentUser.id);
+  const trainerStats = window.EduStore.getTrainerStats(currentUser.id);
 
-    // Coupon & Payment State
-    const [couponCodeInput, setCouponCodeInput] = React.useState('');
-    const [activeCoupon, setActiveCoupon] = React.useState(null);
-    const [couponStatus, setCouponStatus] = React.useState(null);
+  const isEnrolled = (courseId) => {
+    return studentEnrollments.some((e) => e.courseId === courseId);
+  };
 
-    const [isPaymentModalOpen, setIsPaymentModalOpen] = React.useState(false);
-    const [paymentMethod, setPaymentMethod] = React.useState('upi');
-    const [upiIdInput, setUpiIdInput] = React.useState('user@gpay');
-    const [cardNumberInput, setCardNumberInput] = React.useState('4532 8912 3456 7890');
-    const [cardExpiryInput, setCardExpiryInput] = React.useState('12/28');
-    const [cardCvvInput, setCardCvvInput] = React.useState('888');
-    const [bankSelectInput, setBankSelectInput] = React.useState('HDFC Bank');
-    const [isOtpStep, setIsOtpStep] = React.useState(false);
-    const [otpInputVal, setOtpInputVal] = React.useState('582910');
-    const [isProcessingPayment, setIsProcessingPayment] = React.useState(false);
-    const [receiptData, setReceiptData] = React.useState(null);
-    const [selectedInvoice, setSelectedInvoice] = React.useState(null);
+  const handleEnrollClick = (course) => {
+    if (isEnrolled(course.id)) {
+      setSelectedCourse(course);
+      setActiveView('classroom');
+      return;
+    }
+    setCheckoutCourse(course);
+    setIsCheckoutOpen(true);
+  };
 
-    // Toast Notifications State
-    const [toasts, setToasts] = React.useState([]);
+  const handleEnrollSuccess = (course) => {
+    showToast(`🎉 Enrolled successfully in "${course.title}"! Paid with Virtual Wallet.`);
+    setSelectedCourse(course);
+    setActiveView('classroom');
+  };
 
-    // ----------------------------------------------------
-    // INITIALIZATION & EFFECTS
-    // ----------------------------------------------------
-    React.useEffect(() => {
-        if (isDark) {
-            document.body.classList.add('dark');
-            localStorage.setItem('theme', 'dark');
-        } else {
-            document.body.classList.remove('dark');
-            localStorage.setItem('theme', 'light');
-        }
-    }, [isDark]);
+  const categories = ['All', 'Web Development', 'Artificial Intelligence', 'Design', 'Data Science', 'Business', 'Cyber Security', 'Cloud Computing'];
 
-    React.useEffect(() => {
-        localStorage.setItem('cart', JSON.stringify(cart));
-    }, [cart]);
+  const { Navbar, HeroSection, CourseCard, AuthModal, UploadCourseModal, WalletModal, CheckoutModal, CertificateModal } = window.EduComponents;
+  const CoursePlayerComponent = window.CoursePlayer;
 
-    // Reset page and fetch products on Search / Filter change
-    React.useEffect(() => {
-        setPage(1);
-        const timer = setTimeout(async () => {
-            setLoading(true);
-            const res = await ProductAPI.searchProducts({
-                query: searchQuery,
-                category: selectedCategory,
-                sort: sortKey,
-                priceRange: priceRange,
-                minRating: minRating,
-                page: 1,
-                limit: 12
-            });
-            setProducts(res.products || []);
-            setLoading(false);
-        }, 200);
+  return (
+    <div>
+      <Navbar
+        currentUser={currentUser}
+        activeView={activeView}
+        setActiveView={setActiveView}
+        searchQuery={searchQuery}
+        setSearchQuery={setSearchQuery}
+        theme={theme}
+        onToggleTheme={handleToggleTheme}
+        onOpenAuth={() => setIsAuthOpen(true)}
+        onOpenUpload={() => setIsUploadOpen(true)}
+        onOpenWallet={() => setIsWalletOpen(true)}
+      />
 
-        return () => clearTimeout(timer);
-    }, [searchQuery, selectedCategory, sortKey, priceRange, minRating]);
+      {/* VIEW 1: HOME MARKETPLACE */}
+      {activeView === 'home' && (
+        <main>
+          <HeroSection
+            onExplore={() => {
+              const el = document.getElementById('explore-courses');
+              if (el) el.scrollIntoView({ behavior: 'smooth' });
+            }}
+            onBecomeTrainer={() => {
+              if (currentUser.role === 'trainer') {
+                setActiveView('trainer-dashboard');
+              } else {
+                setIsAuthOpen(true);
+              }
+            }}
+            isTrainer={currentUser.role === 'trainer'}
+          />
 
-    // Load More Endless Batch Function
-    const handleLoadMore = async () => {
-        if (isLoadingMore) return;
-        setIsLoadingMore(true);
+          <div id="explore-courses" className="container" style={{ paddingBottom: '4rem' }}>
+            <div className="section-header">
+              <h2 className="section-title">Explore Verified Courses</h2>
+              <div style={{ fontSize: '0.9rem', color: 'var(--text-muted)' }}>
+                Showing {filteredCourses.length} courses
+              </div>
+            </div>
 
-        const nextPage = page + 1;
-        const res = await ProductAPI.searchProducts({
-            query: searchQuery,
-            category: selectedCategory,
-            sort: sortKey,
-            priceRange: priceRange,
-            minRating: minRating,
-            page: nextPage,
-            limit: 12
-        });
+            {/* Category Filter Chips */}
+            <div className="filter-bar">
+              {categories.map((cat) => (
+                <button
+                  key={cat}
+                  className={`filter-chip ${selectedCategory === cat ? 'active' : ''}`}
+                  onClick={() => setSelectedCategory(cat)}
+                >
+                  {cat}
+                </button>
+              ))}
+            </div>
 
-        const newItems = res.products || [];
-        setProducts(prev => {
-            const existingIds = new Set(prev.map(p => p.id));
-            const uniqueNew = newItems.filter(p => !existingIds.has(p.id));
-            return [...prev, ...uniqueNew];
-        });
-
-        setPage(nextPage);
-        setIsLoadingMore(false);
-        showToast(`Loaded ${newItems.length} more products!`, 'info');
-    };
-
-    // ----------------------------------------------------
-    // HELPERS & ACTIONS
-    // ----------------------------------------------------
-    const showToast = (text, type = 'info') => {
-        const id = Date.now() + Math.random();
-        setToasts(prev => [...prev, { id, text, type }]);
-        setTimeout(() => {
-            setToasts(prev => prev.filter(t => t.id !== id));
-        }, 3000);
-    };
-
-    const handleAddToCart = (product) => {
-        setCart(prev => [...prev, {
-            id: product.id,
-            name: product.name,
-            price: product.price,
-            originalPrice: product.originalPrice || product.price,
-            category: product.category,
-            image: product.image,
-            brand: product.brand || 'ShopEasy'
-        }]);
-        showToast(`"${product.name}" added to cart!`, 'success');
-    };
-
-    const groupedCart = React.useMemo(() => {
-        const map = {};
-        cart.forEach(item => {
-            if (!item || !item.id) return;
-            if (map[item.id]) {
-                map[item.id].quantity += 1;
-            } else {
-                map[item.id] = { ...item, quantity: 1 };
-            }
-        });
-        return Object.values(map);
-    }, [cart]);
-
-    const subtotalPrice = React.useMemo(() => {
-        return groupedCart.reduce((sum, item) => sum + (item.price * item.quantity), 0);
-    }, [groupedCart]);
-
-    const couponDiscountAmount = React.useMemo(() => {
-        if (!activeCoupon) return 0;
-        const res = CouponAPI.applyCoupon(activeCoupon.code, subtotalPrice, groupedCart);
-        return res.success ? res.discountAmount : 0;
-    }, [activeCoupon, subtotalPrice, groupedCart]);
-
-    const finalPayableAmount = Math.max(0, subtotalPrice - couponDiscountAmount);
-
-    const handleIncreaseQty = (id) => {
-        const target = cart.find(i => i.id === id);
-        if (target) setCart(prev => [...prev, { ...target }]);
-    };
-
-    const handleDecreaseQty = (id) => {
-        const index = cart.findIndex(i => i.id === id);
-        if (index !== -1) {
-            setCart(prev => {
-                const copy = [...prev];
-                copy.splice(index, 1);
-                return copy;
-            });
-        }
-    };
-
-    const handleRemoveItem = (id) => {
-        setCart(prev => prev.filter(i => i.id !== id));
-        showToast('Item removed from cart', 'info');
-    };
-
-    const handleClearCart = () => {
-        if (cart.length === 0) return;
-        if (confirm('Clear all items from your cart?')) {
-            setCart([]);
-            setActiveCoupon(null);
-            showToast('Cart cleared', 'info');
-        }
-    };
-
-    const handleApplyCouponCode = () => {
-        if (!couponCodeInput.trim()) {
-            setCouponStatus({ text: 'Please enter a coupon code', type: 'error' });
-            return;
-        }
-        const res = CouponAPI.applyCoupon(couponCodeInput, subtotalPrice, groupedCart);
-        if (res.success) {
-            setActiveCoupon(res.coupon);
-            setCouponStatus({ text: res.message, type: 'success' });
-            showToast(`Coupon "${res.coupon.code}" applied!`, 'success');
-        } else {
-            setActiveCoupon(null);
-            setCouponStatus({ text: res.message, type: 'error' });
-        }
-    };
-
-    const handleAutoGenerateCouponClick = () => {
-        if (subtotalPrice === 0) {
-            showToast('Add items to your cart first to generate custom coupons!', 'warning');
-            return;
-        }
-        const auto = CouponAPI.generateAutoCoupon(15, 35);
-        setCouponCodeInput(auto.code);
-        const res = CouponAPI.applyCoupon(auto.code, subtotalPrice, groupedCart);
-        if (res.success) {
-            setActiveCoupon(res.coupon);
-            setCouponStatus({ text: auto.message, type: 'success' });
-            showToast(`🎉 Coupon "${auto.code}" auto-generated! Saved ${auto.discountValue}%`, 'success');
-        }
-    };
-
-    const handleExecutePayment = async () => {
-        if (paymentMethod === 'card' && !isOtpStep) {
-            setIsOtpStep(true);
-            return;
-        }
-
-        setIsProcessingPayment(true);
-
-        const details = paymentMethod === 'upi' ? { upiId: upiIdInput } :
-                        paymentMethod === 'card' ? { cardNumber: cardNumberInput } :
-                        paymentMethod === 'netbanking' ? { bank: bankSelectInput } : {};
-
-        const res = await PaymentAPI.processPayment({
-            method: paymentMethod,
-            details,
-            amount: finalPayableAmount,
-            items: groupedCart,
-            coupon: activeCoupon
-        });
-
-        setIsProcessingPayment(false);
-        setIsOtpStep(false);
-
-        if (res.success) {
-            const newOrder = OrdersAPI.saveOrder(res);
-            setOrdersHistory(OrdersAPI.getOrders());
-
-            setIsPaymentModalOpen(false);
-            setReceiptData(res);
-            setCart([]);
-            setActiveCoupon(null);
-            showToast('🎉 Order placed successfully!', 'success');
-        } else {
-            showToast(res.message, 'error');
-        }
-    };
-
-    const handleReorder = (orderId) => {
-        const res = OrdersAPI.reorderItems(orderId);
-        if (res.success) {
-            setCart(JSON.parse(localStorage.getItem('cart')) || []);
-            showToast(res.message, 'success');
-            setActiveTab('cart');
-        } else {
-            showToast(res.message, 'error');
-        }
-    };
-
-    // ----------------------------------------------------
-    // RENDER SPA VIEWS
-    // ----------------------------------------------------
-    return (
-        <React.Fragment>
-            <ToastContainer messages={toasts} />
-
-            <Navbar 
-                activeTab={activeTab}
-                setActiveTab={setActiveTab}
-                searchQuery={searchQuery}
-                setSearchQuery={setSearchQuery}
-                cartCount={cart.length}
-                ordersCount={ordersHistory.length}
-                isDark={isDark}
-                toggleTheme={() => setIsDark(!isDark)}
-            />
-
-            {/* VIEW 1: SHOP CATALOG WITH ENDLESS SCROLL */}
-            {activeTab === 'shop' && (
-                <main>
-                    <Hero onExploreClick={() => {
-                        const target = document.getElementById('catalogSection');
-                        if (target) target.scrollIntoView({ behavior: 'smooth' });
-                    }} />
-
-                    <FilterControls 
-                        selectedCategory={selectedCategory}
-                        setSelectedCategory={setSelectedCategory}
-                        sortKey={sortKey}
-                        setSortKey={setSortKey}
-                        priceRange={priceRange}
-                        setPriceRange={setPriceRange}
-                        minRating={minRating}
-                        setMinRating={setMinRating}
-                        resultsCount={products.length}
-                        searchQuery={searchQuery}
-                        setSearchQuery={setSearchQuery}
-                        onReset={() => {
-                            setSearchQuery('');
-                            setSelectedCategory('all');
-                            setSortKey('default');
-                            setPriceRange('all');
-                            setMinRating(0);
-                        }}
-                    />
-
-                    <section className="products">
-                        {loading ? (
-                            <div className="product-grid">
-                                {Array(6).fill(0).map((_, i) => (
-                                    <div key={i} className="product-card skeleton-card">
-                                        <div className="skeleton skeleton-img"></div>
-                                        <div className="product-info">
-                                            <div className="skeleton skeleton-text" style={{ width: '80%' }}></div>
-                                            <div className="skeleton skeleton-text" style={{ width: '40%' }}></div>
-                                            <div className="skeleton skeleton-btn"></div>
-                                        </div>
-                                    </div>
-                                ))}
-                            </div>
-                        ) : (
-                            <React.Fragment>
-                                <div className="product-grid">
-                                    {products.map(p => (
-                                        <ProductCard 
-                                            key={p.id}
-                                            product={p}
-                                            onSelect={setSelectedProductModal}
-                                            onAddToCart={handleAddToCart}
-                                        />
-                                    ))}
-                                </div>
-
-                                <EndlessLoadMore 
-                                    onLoadMore={handleLoadMore}
-                                    isLoadingMore={isLoadingMore}
-                                />
-                            </React.Fragment>
-                        )}
-                    </section>
-                </main>
+            {/* Courses Grid */}
+            {filteredCourses.length > 0 ? (
+              <div className="courses-grid">
+                {filteredCourses.map((c) => (
+                  <CourseCard
+                    key={c.id}
+                    course={c}
+                    currentUser={currentUser}
+                    isEnrolled={isEnrolled(c.id)}
+                    onSelectCourse={(course) => {
+                      if (isEnrolled(course.id)) {
+                        setSelectedCourse(course);
+                        setActiveView('classroom');
+                      } else {
+                        setSelectedCourse(course);
+                        setCheckoutCourse(course);
+                        setIsCheckoutOpen(true);
+                      }
+                    }}
+                    onEnrollClick={handleEnrollClick}
+                  />
+                ))}
+              </div>
+            ) : (
+              <div style={{ textAlign: 'center', padding: '4rem 1rem', background: 'var(--bg-card)', borderRadius: 'var(--radius-lg)' }}>
+                <i className="fa-solid fa-folder-open" style={{ fontSize: '2.5rem', color: 'var(--text-muted)', marginBottom: '1rem' }}></i>
+                <h3>No courses found matching your criteria</h3>
+                <p style={{ color: 'var(--text-muted)', fontSize: '0.9rem', marginTop: '0.4rem' }}>
+                  Try adjusting your search query or selecting another category.
+                </p>
+              </div>
             )}
+          </div>
+        </main>
+      )}
 
-            {/* VIEW 2: CART & CHECKOUT */}
-            {activeTab === 'cart' && (
-                <main className="cart-page-wrapper">
-                    <div className="cart-header">
-                        <h1><i className="fa-solid fa-cart-shopping"></i> Shopping Cart</h1>
-                        <p>Review items, apply promo discount coupons, and complete secure checkout.</p>
-                    </div>
+      {/* VIEW 2: TRAINER DASHBOARD */}
+      {activeView === 'trainer-dashboard' && (
+        <div className="container" style={{ paddingTop: '2rem', paddingBottom: '4rem' }}>
+          <div className="dashboard-header">
+            <div>
+              <span className="role-badge trainer" style={{ marginBottom: '0.5rem', display: 'inline-block' }}>Trainer Console</span>
+              <h1 style={{ fontSize: '2rem', fontWeight: 800 }}>Welcome back, {currentUser.name}!</h1>
+              <p style={{ color: 'var(--text-muted)', fontSize: '0.9rem', marginTop: '0.2rem' }}>
+                Upload courses, set prices, and monitor sales credited to your virtual wallet.
+              </p>
+            </div>
+            <div style={{ display: 'flex', gap: '0.75rem' }}>
+              <button className="btn btn-emerald" onClick={() => setIsWalletOpen(true)}>
+                <i className="fa-solid fa-wallet"></i> Wallet: ${trainerStats.walletBalance}
+              </button>
+              <button className="btn btn-primary" onClick={() => setIsUploadOpen(true)}>
+                <i className="fa-solid fa-plus"></i> Upload Course
+              </button>
+            </div>
+          </div>
 
-                    <div className="cart-layout">
-                        <section className="cart-items-section">
-                            {groupedCart.length === 0 ? (
-                                <div className="empty-cart-card">
-                                    <div className="empty-cart-icon"><i className="fa-solid fa-cart-flatbed font-50"></i></div>
-                                    <h2>Your Cart is Currently Empty</h2>
-                                    <p>Looks like you haven't added any items to your cart yet.</p>
-                                    <button className="btn-primary-lg" onClick={() => setActiveTab('shop')}>
-                                        <i className="fa-solid fa-bag-shopping"></i> Start Shopping Now
-                                    </button>
-                                </div>
-                            ) : (
-                                groupedCart.map(item => (
-                                    <div key={item.id} className="cart-item-card">
-                                        <div className="cart-item-image">
-                                            <img src={item.image} alt={item.name} />
-                                        </div>
+          {/* Metrics Grid */}
+          <div className="metrics-grid">
+            <div className="metric-card">
+              <div className="metric-icon emerald">
+                <i className="fa-solid fa-dollar-sign"></i>
+              </div>
+              <div>
+                <div className="metric-val">${trainerStats.totalRevenue}</div>
+                <div className="metric-lbl">Total Sales Earned</div>
+              </div>
+            </div>
 
-                                        <div className="cart-item-info">
-                                            <h3>{item.name}</h3>
-                                            <p className="brand-text">{item.brand || 'ShopEasy'}</p>
-                                            <span className="unit-price">₹{item.price.toLocaleString('en-IN')} each</span>
-                                        </div>
+            <div className="metric-card">
+              <div className="metric-icon purple">
+                <i className="fa-solid fa-book"></i>
+              </div>
+              <div>
+                <div className="metric-val">{trainerStats.coursesCount}</div>
+                <div className="metric-lbl">Uploaded Courses</div>
+              </div>
+            </div>
 
-                                        <div className="quantity-control">
-                                            <button className="qty-btn" onClick={() => handleDecreaseQty(item.id)}>-</button>
-                                            <span className="qty-val">{item.quantity}</span>
-                                            <button className="qty-btn" onClick={() => handleIncreaseQty(item.id)}>+</button>
-                                        </div>
+            <div className="metric-card">
+              <div className="metric-icon cyan">
+                <i className="fa-solid fa-users"></i>
+              </div>
+              <div>
+                <div className="metric-val">{trainerStats.totalStudents}</div>
+                <div className="metric-lbl">Enrolled Students</div>
+              </div>
+            </div>
 
-                                        <div className="cart-item-total">
-                                            <span>₹{(item.price * item.quantity).toLocaleString('en-IN')}</span>
-                                        </div>
+            <div className="metric-card">
+              <div className="metric-icon amber">
+                <i className="fa-solid fa-star"></i>
+              </div>
+              <div>
+                <div className="metric-val">{trainerStats.averageRating} / 5.0</div>
+                <div className="metric-lbl">Average Rating</div>
+              </div>
+            </div>
+          </div>
 
-                                        <button className="remove-btn" onClick={() => handleRemoveItem(item.id)}>
-                                            <i className="fa-solid fa-trash-can"></i>
-                                        </button>
-                                    </div>
-                                ))
-                            )}
-                        </section>
+          {/* Trainer Uploaded Courses Section */}
+          <div className="section-header">
+            <h2 className="section-title">Your Uploaded Courses</h2>
+          </div>
 
-                        <section className="summary-section">
-                            <div className="summary-card coupon-card">
-                                <h3><i className="fa-solid fa-ticket"></i> Apply Promo Coupon</h3>
-                                <p className="coupon-sub">Use <strong>WELCOME10</strong> (10% off), <strong>EASY20</strong> (20% off), or generate a secret lucky coupon!</p>
-                                
-                                <div className="coupon-form">
-                                    <input 
-                                        type="text" 
-                                        placeholder="Enter Coupon Code" 
-                                        value={couponCodeInput}
-                                        onChange={(e) => setCouponCodeInput(e.target.value.toUpperCase())}
-                                    />
-                                    <button className="btn-apply-coupon" onClick={handleApplyCouponCode}>Apply</button>
-                                </div>
-
-                                <button className="btn-auto-coupon" onClick={handleAutoGenerateCouponClick}>
-                                    <i className="fa-solid fa-wand-magic-sparkles"></i> Auto-Generate Lucky Coupon
-                                </button>
-
-                                {couponStatus && (
-                                    <div className={`coupon-status ${couponStatus.type}`}>
-                                        {couponStatus.text}
-                                    </div>
-                                )}
-                            </div>
-
-                            <div className="summary-card">
-                                <h2>Order Summary</h2>
-                                
-                                <div className="summary-details">
-                                    <div className="summary-row">
-                                        <span>Items Count</span>
-                                        <span>{cart.length}</span>
-                                    </div>
-                                    <div className="summary-row">
-                                        <span>Subtotal</span>
-                                        <span>₹{subtotalPrice.toLocaleString('en-IN')}</span>
-                                    </div>
-                                    {activeCoupon && (
-                                        <div className="summary-row discount-row">
-                                            <span>Coupon Discount (<strong>{activeCoupon.code}</strong>)</span>
-                                            <span>-₹{couponDiscountAmount.toLocaleString('en-IN')}</span>
-                                        </div>
-                                    )}
-                                    <div className="summary-row">
-                                        <span>Est. Shipping</span>
-                                        <span className="free-shipping">FREE</span>
-                                    </div>
-                                    <hr />
-                                    <div className="summary-row total-row">
-                                        <span>Total Payable</span>
-                                        <span>₹{finalPayableAmount.toLocaleString('en-IN')}</span>
-                                    </div>
-                                </div>
-
-                                <button className="btn-checkout" onClick={() => {
-                                    if (cart.length === 0) {
-                                        showToast('Cart is empty!', 'warning');
-                                    } else {
-                                        setIsPaymentModalOpen(true);
-                                    }
-                                }}>
-                                    <i className="fa-solid fa-lock"></i> Proceed To Checkout
-                                </button>
-
-                                <button className="btn-clear" onClick={handleClearCart}>
-                                    <i className="fa-solid fa-trash"></i> Clear Cart
-                                </button>
-                            </div>
-                        </section>
-                    </div>
-                </main>
-            )}
-
-            {/* VIEW 3: MY ORDERS HISTORY */}
-            {activeTab === 'orders' && (
-                <main className="cart-page-wrapper">
-                    <div className="cart-header">
-                        <h1><i className="fa-solid fa-boxes-packing"></i> My Orders History</h1>
-                        <p>Track your past purchases, view transaction receipts, and re-order items with one click.</p>
-                    </div>
-
-                    <div className="orders-container">
-                        {ordersHistory.length === 0 ? (
-                            <div className="empty-cart-card">
-                                <div className="empty-cart-icon"><i className="fa-solid fa-box-open font-50"></i></div>
-                                <h2>No Past Orders Found</h2>
-                                <p>You haven't placed any orders yet. Explore our store catalog and discover great deals!</p>
-                                <button className="btn-primary-lg" onClick={() => setActiveTab('shop')}>
-                                    <i className="fa-solid fa-bag-shopping"></i> Explore Products
-                                </button>
-                            </div>
-                        ) : (
-                            ordersHistory.map(order => (
-                                <div key={order.id} className="order-card-box">
-                                    <div className="order-card-header">
-                                        <div className="order-id-wrap">
-                                            <h3>Order {order.id}</h3>
-                                            <span className="txn-code">{order.transactionId}</span>
-                                        </div>
-                                        <div className="order-meta-wrap">
-                                            <span className={`status-pill status-${(order.status || 'Processing').toLowerCase().replace(' ', '-')}`}>
-                                                <i className="fa-solid fa-circle"></i> {order.status || 'Processing'}
-                                            </span>
-                                            <span className="order-date"><i className="fa-regular fa-calendar"></i> {order.timestamp}</span>
-                                        </div>
-                                    </div>
-
-                                    <div className="delivery-tracker">
-                                        <div className="tracker-step active">
-                                            <div className="step-dot"><i className="fa-solid fa-check"></i></div>
-                                            <span>Placed</span>
-                                        </div>
-                                        <div className="tracker-step active">
-                                            <div className="step-dot"><i className="fa-solid fa-truck"></i></div>
-                                            <span>Processing</span>
-                                        </div>
-                                        <div className="tracker-step">
-                                            <div className="step-dot"><i className="fa-solid fa-house-chimney"></i></div>
-                                            <span>Est. Delivery: {order.estimatedDelivery}</span>
-                                        </div>
-                                    </div>
-
-                                    <div className="order-items-preview">
-                                        {order.items.map((item, idx) => (
-                                            <div key={idx} className="order-item-chip">
-                                                <img src={item.image} alt={item.name} />
-                                                <div className="order-item-details">
-                                                    <span className="title">{item.name}</span>
-                                                    <span className="meta">{item.quantity} x ₹{item.price.toLocaleString('en-IN')}</span>
-                                                </div>
-                                            </div>
-                                        ))}
-                                    </div>
-
-                                    <div className="order-card-footer">
-                                        <div className="order-total-paid">
-                                            <span>Total Paid ({order.paymentMethod}):</span>
-                                            <strong>₹{order.amountPaid.toLocaleString('en-IN')}</strong>
-                                        </div>
-
-                                        <div className="order-actions">
-                                            <button className="btn-invoice" onClick={() => setSelectedInvoice(order)}>
-                                                <i className="fa-solid fa-receipt"></i> View Invoice
-                                            </button>
-                                            <button className="btn-reorder" onClick={() => handleReorder(order.id)}>
-                                                <i className="fa-solid fa-rotate"></i> Re-Order Items
-                                            </button>
-                                        </div>
-                                    </div>
-                                </div>
-                            ))
-                        )}
-                    </div>
-                </main>
-            )}
-
-            {/* PRODUCT DETAIL MODAL */}
-            {selectedProductModal && (
-                <ProductDetailModal 
-                    product={selectedProductModal}
-                    onClose={() => setSelectedProductModal(null)}
-                    onAddToCart={handleAddToCart}
+          {trainerStats.courses.length > 0 ? (
+            <div className="courses-grid">
+              {trainerStats.courses.map((c) => (
+                <CourseCard
+                  key={c.id}
+                  course={c}
+                  currentUser={currentUser}
+                  isEnrolled={false}
+                  onSelectCourse={(course) => {
+                    setSelectedCourse(course);
+                    setActiveView('classroom');
+                  }}
+                  onEnrollClick={handleEnrollClick}
                 />
-            )}
+              ))}
+            </div>
+          ) : (
+            <div style={{ textAlign: 'center', padding: '4rem 1rem', background: 'var(--bg-card)', borderRadius: 'var(--radius-lg)' }}>
+              <i className="fa-solid fa-cloud-arrow-up" style={{ fontSize: '2.5rem', color: 'var(--primary)', marginBottom: '1rem' }}></i>
+              <h3>You haven't uploaded any courses yet</h3>
+              <p style={{ color: 'var(--text-muted)', fontSize: '0.9rem', marginTop: '0.4rem', marginBottom: '1.5rem' }}>
+                Start teaching today! Upload your course video lessons and specify your selling price.
+              </p>
+              <button className="btn btn-primary" onClick={() => setIsUploadOpen(true)}>
+                <i className="fa-solid fa-plus"></i> Upload Your First Course
+              </button>
+            </div>
+          )}
+        </div>
+      )}
 
-            {/* PAYMENT GATEWAY MODAL */}
-            {isPaymentModalOpen && (
-                <div className="modal-backdrop" onClick={() => setIsPaymentModalOpen(false)}>
-                    <div className="modal-content payment-modal-content" onClick={(e) => e.stopPropagation()}>
-                        <button className="modal-close" onClick={() => setIsPaymentModalOpen(false)}>
-                            <i className="fa-solid fa-xmark"></i>
-                        </button>
-                        <div className="modal-header">
-                            <h2><i className="fa-solid fa-shield-cat"></i> Secure Payment Gateway</h2>
-                            <p>Select payment method and authorize checkout.</p>
-                        </div>
+      {/* VIEW 3: STUDENT MY LEARNING */}
+      {activeView === 'my-learning' && (
+        <div className="container" style={{ paddingTop: '2rem', paddingBottom: '4rem' }}>
+          <div className="section-header">
+            <div>
+              <span className="role-badge student" style={{ marginBottom: '0.5rem', display: 'inline-block' }}>Student Learning</span>
+              <h1 style={{ fontSize: '2rem', fontWeight: 800 }}>My Enrolled Courses</h1>
+            </div>
+          </div>
 
-                        <div className="payment-tabs">
-                            {['upi', 'card', 'netbanking', 'cod'].map(m => (
-                                <button 
-                                    key={m} 
-                                    className={`payment-tab ${paymentMethod === m ? 'active' : ''}`}
-                                    onClick={() => setPaymentMethod(m)}
-                                >
-                                    {m === 'upi' ? 'UPI / GPay' : m === 'card' ? 'Card' : m === 'netbanking' ? 'Net Banking' : 'COD'}
-                                </button>
-                            ))}
-                        </div>
+          {studentEnrollments.length > 0 ? (
+            <div className="courses-grid">
+              {studentEnrollments.map((en) => {
+                const c = courses.find((course) => course.id === en.courseId);
+                if (!c) return null;
+                return (
+                  <CourseCard
+                    key={c.id}
+                    course={c}
+                    currentUser={currentUser}
+                    isEnrolled={true}
+                    onSelectCourse={(course) => {
+                      setSelectedCourse(course);
+                      setActiveView('classroom');
+                    }}
+                    onEnrollClick={handleEnrollClick}
+                  />
+                );
+              })}
+            </div>
+          ) : (
+            <div style={{ textAlign: 'center', padding: '4rem 1rem', background: 'var(--bg-card)', borderRadius: 'var(--radius-lg)' }}>
+              <i className="fa-solid fa-graduation-cap" style={{ fontSize: '2.5rem', color: 'var(--accent-cyan)', marginBottom: '1rem' }}></i>
+              <h3>No enrolled courses yet</h3>
+              <p style={{ color: 'var(--text-muted)', fontSize: '0.9rem', marginTop: '0.4rem', marginBottom: '1.5rem' }}>
+                Browse our marketplace to find courses in Web Dev, AI, Design & Business.
+              </p>
+              <button className="btn btn-primary" onClick={() => setActiveView('home')}>
+                <i className="fa-solid fa-compass"></i> Explore Marketplace
+              </button>
+            </div>
+          )}
+        </div>
+      )}
 
-                        <div className="payment-body">
-                            <div className="pay-amount-box">
-                                <span>Total Payable Amount:</span>
-                                <strong>₹{finalPayableAmount.toLocaleString('en-IN')}</strong>
-                            </div>
+      {/* VIEW 4: INTERACTIVE CLASSROOM PLAYER */}
+      {activeView === 'classroom' && selectedCourse && (
+        <CoursePlayerComponent
+          course={selectedCourse}
+          enrollment={studentEnrollments.find((e) => e.courseId === selectedCourse.id)}
+          onBack={() => setActiveView('home')}
+          onOpenCertificate={() => setIsCertOpen(true)}
+        />
+      )}
 
-                            {paymentMethod === 'upi' && (
-                                <div className="method-form">
-                                    <label>UPI ID (VPA):</label>
-                                    <input type="text" value={upiIdInput} onChange={(e) => setUpiIdInput(e.target.value)} />
-                                </div>
-                            )}
+      {/* MODALS */}
+      <AuthModal
+        isOpen={isAuthOpen}
+        onClose={() => setIsAuthOpen(false)}
+        currentUser={currentUser}
+        onSelectUser={handleSelectUser}
+      />
 
-                            {paymentMethod === 'card' && (
-                                <div className="method-form">
-                                    <label>Card Number:</label>
-                                    <input type="text" value={cardNumberInput} onChange={(e) => setCardNumberInput(e.target.value)} />
-                                    <div className="form-row">
-                                        <div>
-                                            <label>Expiry:</label>
-                                            <input type="text" value={cardExpiryInput} onChange={(e) => setCardExpiryInput(e.target.value)} />
-                                        </div>
-                                        <div>
-                                            <label>CVV:</label>
-                                            <input type="password" value={cardCvvInput} onChange={(e) => setCardCvvInput(e.target.value)} />
-                                        </div>
-                                    </div>
-                                </div>
-                            )}
+      <UploadCourseModal
+        isOpen={isUploadOpen}
+        onClose={() => setIsUploadOpen(false)}
+        onCourseCreated={(newCourse) => {
+          showToast(`🚀 Course "${newCourse.title}" published at $${newCourse.price}!`);
+          setActiveView('trainer-dashboard');
+        }}
+      />
 
-                            {paymentMethod === 'netbanking' && (
-                                <div className="method-form">
-                                    <label>Select Bank:</label>
-                                    <select value={bankSelectInput} onChange={(e) => setBankSelectInput(e.target.value)}>
-                                        <option value="HDFC Bank">HDFC Bank</option>
-                                        <option value="State Bank of India">SBI</option>
-                                        <option value="ICICI Bank">ICICI Bank</option>
-                                        <option value="Axis Bank">Axis Bank</option>
-                                    </select>
-                                </div>
-                            )}
+      <WalletModal
+        isOpen={isWalletOpen}
+        currentUser={currentUser}
+        onClose={() => setIsWalletOpen(false)}
+        onBalanceUpdated={(newBal) => {
+          showToast(`💵 Virtual Wallet updated: $${newBal} USD`);
+        }}
+      />
 
-                            {paymentMethod === 'cod' && (
-                                <div className="method-form">
-                                    <p className="cod-info">Pay cash or scan QR upon delivery to your address.</p>
-                                </div>
-                            )}
+      <CheckoutModal
+        isOpen={isCheckoutOpen}
+        course={checkoutCourse}
+        onClose={() => setIsCheckoutOpen(false)}
+        onEnrollSuccess={handleEnrollSuccess}
+      />
 
-                            <button className="btn-pay-now" onClick={handleExecutePayment}>
-                                <i className="fa-solid fa-lock"></i> Pay Now ₹{finalPayableAmount.toLocaleString('en-IN')}
-                            </button>
-                        </div>
+      <CertificateModal
+        isOpen={isCertOpen}
+        course={selectedCourse}
+        studentName={currentUser.name}
+        onClose={() => setIsCertOpen(false)}
+      />
 
-                        {isProcessingPayment && (
-                            <div className="payment-processing">
-                                <div className="spinner"></div>
-                                <h3>Processing Payment...</h3>
-                                <p>Connecting to bank server. Please wait.</p>
-                            </div>
-                        )}
-
-                        {isOtpStep && (
-                            <div className="otp-screen">
-                                <h3><i className="fa-solid fa-key"></i> Bank OTP Verification</h3>
-                                <p>Enter 6-digit OTP sent to your registered mobile number:</p>
-                                <input type="text" value={otpInputVal} onChange={(e) => setOtpInputVal(e.target.value)} />
-                                <button className="btn-pay-now" onClick={handleExecutePayment}>Submit OTP & Authorize</button>
-                            </div>
-                        )}
-                    </div>
-                </div>
-            )}
-
-            {/* RECEIPT / INVOICE MODAL */}
-            {(receiptData || selectedInvoice) && (
-                <div className="modal-backdrop" onClick={() => { setReceiptData(null); setSelectedInvoice(null); }}>
-                    <div className="modal-content receipt-modal-content" onClick={(e) => e.stopPropagation()}>
-                        <button className="modal-close" onClick={() => { setReceiptData(null); setSelectedInvoice(null); }}>
-                            <i className="fa-solid fa-xmark"></i>
-                        </button>
-                        
-                        <div className="receipt-header">
-                            <div className="success-icon-wrap"><i className="fa-solid fa-circle-check"></i></div>
-                            <h2>Order Invoice & Receipt</h2>
-                        </div>
-
-                        <div className="receipt-body">
-                            {(() => {
-                                const data = receiptData || selectedInvoice;
-                                return (
-                                    <div className="receipt-card">
-                                        <div className="receipt-row">
-                                            <span className="label">Order / Transaction ID:</span>
-                                            <strong class="value highlight-txn">{data.transactionId || data.id}</strong>
-                                        </div>
-                                        <div className="receipt-row">
-                                            <span className="label">Date & Time:</span>
-                                            <span className="value">{data.timestamp}</span>
-                                        </div>
-                                        <div className="receipt-row">
-                                            <span className="label">Payment Method:</span>
-                                            <span className="value badge-pay">{data.method || data.paymentMethod}</span>
-                                        </div>
-                                        <hr />
-                                        <h4>Purchased Items</h4>
-                                        <div className="receipt-items-list">
-                                            {data.items.map((item, idx) => (
-                                                <div key={idx} className="receipt-item">
-                                                    <span>{item.name} x {item.quantity}</span>
-                                                    <span>₹{(item.price * item.quantity).toLocaleString('en-IN')}</span>
-                                                </div>
-                                            ))}
-                                        </div>
-                                        <hr />
-                                        <div className="receipt-row total-receipt-row">
-                                            <span>Total Paid:</span>
-                                            <span className="total-paid">₹{(data.amountPaid || data.amount).toLocaleString('en-IN')}</span>
-                                        </div>
-                                    </div>
-                                );
-                            })()}
-                        </div>
-
-                        <div className="receipt-footer">
-                            <button className="btn-print" onClick={() => window.print()}><i className="fa-solid fa-print"></i> Print Invoice</button>
-                            <button className="btn-primary" onClick={() => { setReceiptData(null); setSelectedInvoice(null); setActiveTab('orders'); }}>View My Orders</button>
-                        </div>
-                    </div>
-                </div>
-            )}
-
-            <footer>
-                <div className="footer-content">
-                    <div className="footer-brand">
-                        <h2><i className="fa-solid fa-bag-shopping"></i> ShopEasy</h2>
-                        <p>React 18 Single-Page Application with endless product streaming, coupon generator, and orders tracking.</p>
-                    </div>
-                </div>
-                <div className="footer-bottom">
-                    <p>© 2026 ShopEasy Inc. All rights reserved. Built with React 18, HTML, CSS & JavaScript.</p>
-                </div>
-            </footer>
-        </React.Fragment>
-    );
+      {/* Toast Notification */}
+      {toastMessage && (
+        <div className="toast-container">
+          <div className="toast">
+            <i className="fa-solid fa-circle-check" style={{ color: 'var(--accent-emerald)', fontSize: '1.1rem' }}></i>
+            <span>{toastMessage}</span>
+          </div>
+        </div>
+      )}
+    </div>
+  );
 }
 
-// Render React 18 App
-const container = document.getElementById('root');
-if (container) {
-    const root = ReactDOM.createRoot(container);
-    root.render(<App />);
-}
+// Render React App to DOM
+const root = ReactDOM.createRoot(document.getElementById('root'));
+root.render(<App />);
